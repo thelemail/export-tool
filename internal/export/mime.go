@@ -149,7 +149,7 @@ func unwrapPgpMime(v *Vault, mimeStr string) string {
 		if armorBlock == "" {
 			return mimeStr
 		}
-		inner, err := v.Decrypt([]byte(armorBlock))
+		inner, err := v.DecryptExternal([]byte(armorBlock))
 		if err != nil {
 			return mimeStr
 		}
