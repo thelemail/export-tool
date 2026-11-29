@@ -7,6 +7,7 @@ import (
 
 	"github.com/thelemail/trust/opaque"
 	"github.com/thelemail/trust/pgp"
+	"github.com/thelemail/trust/profile"
 	"github.com/thelemail/trust/vault"
 )
 
@@ -50,7 +51,7 @@ func publicOnly(t *testing.T, k *pgp.Key) *pgp.Key {
 
 func encryptTo(t *testing.T, k *pgp.Key, plaintext []byte) []byte {
 	t.Helper()
-	out, err := pgp.Encrypt(plaintext, []*pgp.Key{k}, nil, false)
+	out, err := pgp.Seal(profile.MailClassicV1, pgp.Storage, plaintext, []*pgp.Key{k}, nil, false)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}
