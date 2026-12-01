@@ -28,6 +28,7 @@ const (
 	v6Key keyKind = iota
 	v4KeyFirst
 	v4KeySecond
+	pqKey
 )
 
 type accountKeyFixture struct {
@@ -64,8 +65,12 @@ func newAccountKey(t *testing.T, kind keyKind, passphrase string) accountKeyFixt
 			t.Fatalf("parse %s: %v", name, err)
 		}
 	default:
+		id := profile.MailClassicV1
+		if kind == pqKey {
+			id = profile.MailPQV1
+		}
 		var err error
-		key, err = pgp.Generate(profile.MailClassicV1, "Me", "me@thelemail.test", time.Now().Add(-time.Hour))
+		key, err = pgp.Generate(id, "Me", "me@thelemail.test", time.Now().Add(-time.Hour))
 		if err != nil {
 			t.Fatalf("generate: %v", err)
 		}
@@ -221,12 +226,12 @@ func TestUnlockAccountKeysRejectsAnInconsistentList(t *testing.T) {
 		want   string
 	}{
 		"empty":                 {func(r *api.AccountKeysResponse) { r.Keys = nil }, "returned no keys"},
-		"current version zero":  {func(r *api.AccountKeysResponse) { r.CurrentVersion = 0 }, "invalid current version 0"},
-		"key version zero":      {func(r *api.AccountKeysResponse) { r.Keys[1].KeyVersion = 0 }, "invalid key version 0"},
+		"current version zero":  {func(r *api.AccountKeysResponse) { r.CurrentVersion = 0 }, "invalid external current version 0"},
+		"key version zero":      {func(r *api.AccountKeysResponse) { r.Keys[1].KeyVersion = 0 }, "invalid external key version 0"},
 		"no current":            {func(r *api.AccountKeysResponse) { r.Keys[0].IsCurrent = false }, "key version 3 disagrees with current version 3"},
 		"two current":           {func(r *api.AccountKeysResponse) { r.Keys[2].IsCurrent = true }, "key version 2 disagrees with current version 3"},
 		"current missing":       {func(r *api.AccountKeysResponse) { r.CurrentVersion = 4; r.Keys[0].IsCurrent = false }, "current version 4 is missing"},
-		"version above":         {func(r *api.AccountKeysResponse) { r.Keys[1].KeyVersion = 4 }, "invalid key version 4"},
+		"version above":         {func(r *api.AccountKeysResponse) { r.Keys[1].KeyVersion = 4 }, "invalid external key version 4"},
 		"duplicate version":     {func(r *api.AccountKeysResponse) { r.Keys[1].KeyVersion = 2 }, "key version 2 is listed twice"},
 		"duplicate key":         {func(r *api.AccountKeysResponse) { r.Keys[1].KeyFingerprint = r.Keys[2].KeyFingerprint }, "is listed twice"},
 		"path in fingerprint":   {func(r *api.AccountKeysResponse) { r.Keys[1].KeyFingerprint = "../../" + strings.Repeat("a", 34) }, "key version 1 has an invalid fingerprint"},
@@ -596,5 +601,91 @@ func TestRunDropsFoldersThatAreGoneWhenItStartsOver(t *testing.T) {
 	}
 	if r := readReport(t, dir); !r.Complete || r.Folders[0].Messages != 1 {
 		t.Fatalf("report = %+v", r)
+	}
+}
+
+func pqListed(version int, current bool, k accountKeyFixture) api.AccountKey {
+	key := listed(version, current, k)
+	key.Scope = pgp.KeyScopeInternalPQ
+	key.KeyAlgorithm = "openpgp-mldsa65-mlkem768-v6"
+	return key
+}
+
+func TestUnlockAccountKeysOpensBothKeyScopes(t *testing.T) {
+	h := newKeyHistory(t)
+	pqOld := newAccountKey(t, pqKey, vaultPassphrase)
+	pqCurrent := newAccountKey(t, pqKey, vaultPassphrase)
+	two := 2
+	h.resp.CurrentPqVersion = &two
+	h.resp.Keys = append(h.resp.Keys, pqListed(2, true, pqCurrent), pqListed(1, false, pqOld))
+
+	vault, keys, err := unlockWithPassphrase(h.resp, vaultPassphrase)
+	if err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if len(keys) != 5 {
+		t.Fatalf("keys = %d", len(keys))
+	}
+	for _, k := range keys {
+		if k.UnlockError != "" {
+			t.Fatalf("%s key %d: %s", k.Scope, k.Version, k.UnlockError)
+		}
+	}
+	for name, k := range map[string]accountKeyFixture{"pq current": pqCurrent, "pq old": pqOld, "external": h.current} {
+		plain, err := vault.Decrypt(k.encrypt(t, "mail for "+name))
+		if err != nil {
+			t.Fatalf("decrypt %s: %v", name, err)
+		}
+		if string(plain) != "mail for "+name {
+			t.Fatalf("plain = %q", plain)
+		}
+	}
+
+	e := &Exporter{OutDir: t.TempDir(), Keys: keys}
+	if err := e.writeKeyMaterial(); err != nil {
+		t.Fatal(err)
+	}
+	m := e.keyManifest()
+	if m.CurrentVersion != 3 || m.CurrentPqVersion != 2 || len(m.Keys) != 5 {
+		t.Fatalf("manifest = %+v", m)
+	}
+	for _, entry := range m.Keys {
+		raw, err := os.ReadFile(filepath.Join(e.OutDir, filepath.FromSlash(entry.File)))
+		if err != nil {
+			t.Fatalf("%s key %d: %v", entry.Scope, entry.Version, err)
+		}
+		k, err := pgp.ParseKey(string(raw))
+		if err != nil || k.Fingerprint() != entry.Fingerprint {
+			t.Fatalf("%s key %d file holds the wrong key", entry.Scope, entry.Version)
+		}
+	}
+	current, err := os.ReadFile(filepath.Join(e.OutDir, "private-key-encrypted.asc"))
+	if err != nil || string(current) != h.current.private {
+		t.Fatalf("private-key-encrypted.asc is not the current external key")
+	}
+}
+
+func TestUnlockAccountKeysRejectsAnInconsistentPQList(t *testing.T) {
+	h := newKeyHistory(t)
+	pq := newAccountKey(t, pqKey, vaultPassphrase)
+	one := 1
+	cases := map[string]struct {
+		mutate func(r *api.AccountKeysResponse)
+		want   string
+	}{
+		"pq without current version": {func(r *api.AccountKeysResponse) { r.CurrentPqVersion = nil }, `unexpected key scope "internal-pq"`},
+		"pq current missing":         {func(r *api.AccountKeysResponse) { two := 2; r.CurrentPqVersion = &two }, "internal-pq key version 1 disagrees with current version 2"},
+		"unknown scope":              {func(r *api.AccountKeysResponse) { r.Keys[3].Scope = "internal" }, `unexpected key scope "internal"`},
+		"pq listed twice":            {func(r *api.AccountKeysResponse) { r.Keys = append(r.Keys, r.Keys[3]) }, "internal-pq key version 1 is listed twice"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			resp := api.AccountKeysResponse{CurrentVersion: 3, CurrentPqVersion: &one, Keys: append(append([]api.AccountKey(nil), h.resp.Keys...), pqListed(1, true, pq))}
+			tc.mutate(&resp)
+			_, _, err := unlockWithPassphrase(resp, vaultPassphrase)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 }

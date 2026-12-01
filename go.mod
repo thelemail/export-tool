@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/google/uuid v1.6.0
-	github.com/thelemail/trust v0.17.0
+	github.com/thelemail/trust v0.18.0
 	golang.org/x/term v0.47.0
 )
 

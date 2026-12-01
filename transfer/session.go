@@ -16,6 +16,7 @@ import (
 	"github.com/thelemail/export-tool/internal/api"
 	"github.com/thelemail/export-tool/internal/export"
 	"github.com/thelemail/trust/opaque"
+	"github.com/thelemail/trust/pgp"
 	"github.com/thelemail/trust/vault"
 )
 
@@ -266,7 +267,10 @@ func LoginInteractive(ctx context.Context, cfg Config, email, password string, f
 		fmt.Fprintln(warnings, "warning: account keys did not verify:", productKeys.Problem)
 	}
 
-	pub, fingerprint, _, err := keys.PublicKey(op.account)
+	pub, fingerprint, _, err := keys.PublicKey(op.account, pgp.KeyScopeInternalPQ)
+	if errors.Is(err, vault.ErrNoScopeKey) {
+		pub, fingerprint, _, err = keys.PublicKey(op.account, pgp.KeyScopeExternal)
+	}
 	if err != nil {
 		return nil, err
 	}

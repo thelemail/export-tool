@@ -129,6 +129,7 @@ func (c *Client) WebauthnLoginInit(ctx context.Context, pending string) (json.Ra
 }
 
 type AccountKey struct {
+	Scope               string     `json:"scope"`
 	KeyVersion          int        `json:"keyVersion"`
 	KeyFingerprint      string     `json:"keyFingerprint"`
 	KeyAlgorithm        string     `json:"keyAlgorithm"`
@@ -140,8 +141,9 @@ type AccountKey struct {
 }
 
 type AccountKeysResponse struct {
-	CurrentVersion int          `json:"currentVersion"`
-	Keys           []AccountKey `json:"keys"`
+	CurrentVersion   int          `json:"currentVersion"`
+	CurrentPqVersion *int         `json:"currentPqVersion"`
+	Keys             []AccountKey `json:"keys"`
 }
 
 func (c *Client) ListMyKeys(ctx context.Context) (AccountKeysResponse, error) {

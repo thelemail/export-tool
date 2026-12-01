@@ -268,7 +268,7 @@ func newExporter(t *testing.T, f *fakeAPI, key *testKey, dir string) *Exporter {
 	f.mu.Lock()
 	f.keys = api.AccountKeysResponse{CurrentVersion: 1, Keys: []api.AccountKey{{KeyVersion: 1, KeyFingerprint: fp, IsCurrent: true}}}
 	f.mu.Unlock()
-	keys := []AccountKey{{Version: 1, Fingerprint: fp, Current: true, Fingerprints: []string{fp}}}
+	keys := []AccountKey{{Scope: "external", Version: 1, Fingerprint: fp, Current: true, Fingerprints: []string{fp}}}
 	return &Exporter{Client: client, Vault: key.vault, OutDir: dir, Session: "sess-1", Keys: keys}
 }
 

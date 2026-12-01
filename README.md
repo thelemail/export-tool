@@ -13,9 +13,10 @@ In the output directory, all written with owner-only permissions:
 | `inbox.mbox`, `sent.mbox`, `archive.mbox`, `spam.mbox`, `trash.mbox`, `starred.mbox` | Each folder as a standard mboxrd MBOX file that imports into Apple Mail, Thunderbird, and other clients |
 | `folder <name> <id>.mbox` | One MBOX file per folder you made, named after its full path |
 | `organization.json` | Your folders and labels with their names, colors and nesting, and which labels each message carries, matched by its `Message-ID` |
-| `private-key-encrypted.asc` | Your current private key, still encrypted under the passphrase only your password can derive. Never written in the clear |
+| `private-key-encrypted.asc` | Your current OpenPGP-compatible private key, still encrypted under the passphrase only your password can derive. Never written in the clear |
 | `private-keys/<version>-<fingerprint>.asc` | Every private key your account has had, one file each, encrypted the same way. Mail received before a key change needs the older ones |
-| `keys.json` | Which key is which: version, fingerprint, algorithm, when each one was in use, and whether this export could unlock it |
+| `private-keys/internal-pq-<version>-<fingerprint>.asc` | Your post-quantum keys, if your account has them. Mail between Thelemail accounts is encrypted to these |
+| `keys.json` | Which key is which: scope, version, fingerprint, algorithm, when each one was in use, and whether this export could unlock it |
 | `settings.json` | Your account settings and addresses |
 | `export-report.json` | What the export contains, and anything it could not get |
 | `.export-checkpoint.json` | Resume state. Safe to delete once the export is done |
