@@ -14,6 +14,7 @@ import (
 
 	"github.com/thelemail/trust/opaque"
 	"github.com/thelemail/trust/pgp"
+	"github.com/thelemail/trust/profile"
 	"github.com/thelemail/trust/vault"
 
 	"github.com/thelemail/export-tool/internal/api"
@@ -64,7 +65,7 @@ func newAccountKey(t *testing.T, kind keyKind, passphrase string) accountKeyFixt
 		}
 	default:
 		var err error
-		key, err = pgp.Generate("Me", "me@thelemail.test", time.Now().Add(-time.Hour))
+		key, err = pgp.Generate(profile.MailClassicV1, "Me", "me@thelemail.test", time.Now().Add(-time.Hour))
 		if err != nil {
 			t.Fatalf("generate: %v", err)
 		}

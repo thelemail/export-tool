@@ -20,7 +20,12 @@ type testKey struct {
 
 func newTestKey(t *testing.T) *testKey {
 	t.Helper()
-	key, err := pgp.Generate("Test", "test@thelemail.test", time.Now().Add(-time.Hour))
+	return newTestKeyFor(t, profile.MailClassicV1)
+}
+
+func newTestKeyFor(t *testing.T, profileID string) *testKey {
+	t.Helper()
+	key, err := pgp.Generate(profileID, "Test", "test@thelemail.test", time.Now().Add(-time.Hour))
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -51,7 +56,8 @@ func publicOnly(t *testing.T, k *pgp.Key) *pgp.Key {
 
 func encryptTo(t *testing.T, k *pgp.Key, plaintext []byte) []byte {
 	t.Helper()
-	out, err := pgp.Seal(profile.MailClassicV1, pgp.Storage, plaintext, []*pgp.Key{k}, nil, false)
+	id, _ := pgp.ProfileForRecipients([]*pgp.Key{k}, time.Now())
+	out, err := pgp.Seal(id, pgp.Storage, plaintext, []*pgp.Key{k}, nil, false)
 	if err != nil {
 		t.Fatalf("encrypt: %v", err)
 	}

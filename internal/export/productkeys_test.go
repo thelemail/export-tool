@@ -11,6 +11,7 @@ import (
 	"github.com/thelemail/trust/opaque"
 	"github.com/thelemail/trust/pgp"
 	"github.com/thelemail/trust/productkeys/productkeystest"
+	"github.com/thelemail/trust/profile"
 	"github.com/thelemail/trust/vault"
 
 	"github.com/thelemail/export-tool/internal/api"
@@ -77,7 +78,7 @@ func newProductKeysAccount(t *testing.T) (*vault.Store, productkeystest.Account)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := pgp.Generate("Test", "test@thelemail.test", time.Now().Add(-time.Hour))
+	key, err := pgp.Generate(profile.MailClassicV1, "Test", "test@thelemail.test", time.Now().Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
