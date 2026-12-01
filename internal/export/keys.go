@@ -24,6 +24,7 @@ const keysDir = "private-keys"
 var fingerprintPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type AccountKey struct {
+	Scope               string
 	Version             int
 	Fingerprint         string
 	Algorithm           string
@@ -36,25 +37,44 @@ type AccountKey struct {
 }
 
 func (k AccountKey) file() string {
+	if k.Scope == pgp.KeyScopeInternalPQ {
+		return fmt.Sprintf("%s/%s-%d-%s.asc", keysDir, k.Scope, k.Version, k.Fingerprint)
+	}
 	return fmt.Sprintf("%s/%d-%s.asc", keysDir, k.Version, k.Fingerprint)
 }
+
+type scopedVersion struct {
+	scope   string
+	version int
+}
+
+func (k AccountKey) id() scopedVersion { return scopedVersion{k.Scope, k.Version} }
 
 func UnlockAccountKeys(store *vault.Store, accountID string, resp api.AccountKeysResponse, open func(vault.KeySet) error) (*Vault, []AccountKey, error) {
 	keys, err := checkKeyList(resp)
 	if err != nil {
 		return nil, nil, err
 	}
-	var set vault.KeySet
+	sets := map[string]*vault.KeySet{pgp.KeyScopeExternal: {}}
 	var current *AccountKey
 	for i := range keys {
 		k := &keys[i]
+		set := sets[k.Scope]
+		if set == nil {
+			set = &vault.KeySet{}
+			sets[k.Scope] = set
+		}
 		if k.Current {
-			current = k
+			if k.Scope == pgp.KeyScopeExternal {
+				current = k
+			}
 			set.Encrypted, set.KeyVersion = k.EncryptedPrivateKey, k.Version
 			continue
 		}
 		set.History = append(set.History, vault.HistoryKey{KeyVersion: k.Version, EncryptedPrivateKey: k.EncryptedPrivateKey})
 	}
+	set := *sets[pgp.KeyScopeExternal]
+	set.InternalPQ = sets[pgp.KeyScopeInternalPQ]
 	if err := open(set); err != nil {
 		return nil, nil, fmt.Errorf("unlock current key %s: %w", current.Fingerprint, err)
 	}
@@ -62,23 +82,30 @@ func UnlockAccountKeys(store *vault.Store, accountID string, resp api.AccountKey
 	if err != nil {
 		return nil, nil, err
 	}
-	byVersion := make(map[int]vault.KeyResult, len(results))
+	byVersion := make(map[scopedVersion]vault.KeyResult, len(results))
 	for _, r := range results {
-		byVersion[r.KeyVersion] = r
+		scope := r.Scope
+		if scope == "" {
+			scope = pgp.KeyScopeExternal
+		}
+		byVersion[scopedVersion{scope, r.KeyVersion}] = r
 	}
 	for i := range keys {
 		k := &keys[i]
-		res := byVersion[k.Version]
+		res, ok := byVersion[k.id()]
 		if res.Fingerprint != "" && res.Fingerprint != k.Fingerprint {
 			store.Lock(accountID)
-			return nil, nil, fmt.Errorf("key version %d is listed as %s but the key is %s", k.Version, k.Fingerprint, res.Fingerprint)
+			return nil, nil, fmt.Errorf("%s key version %d is listed as %s but the key is %s", k.Scope, k.Version, k.Fingerprint, res.Fingerprint)
 		}
 		k.Fingerprints = res.Fingerprints
 		if len(k.Fingerprints) == 0 {
 			k.Fingerprints = publicFingerprints(resp.Keys[i], k.Fingerprint)
 		}
-		if res.Err != nil {
+		switch {
+		case res.Err != nil:
 			k.UnlockError = res.Err.Error()
+		case !ok && k.Scope == pgp.KeyScopeInternalPQ:
+			k.UnlockError = "the post-quantum key could not be unlocked"
 		}
 	}
 	return NewVault(store, accountID), keys, nil
@@ -88,33 +115,48 @@ func checkKeyList(resp api.AccountKeysResponse) ([]AccountKey, error) {
 	if len(resp.Keys) == 0 {
 		return nil, errors.New("key list: the server returned no keys")
 	}
-	if resp.CurrentVersion < 1 {
-		return nil, fmt.Errorf("key list: invalid current version %d", resp.CurrentVersion)
+	currents := map[string]int{pgp.KeyScopeExternal: resp.CurrentVersion}
+	if resp.CurrentPqVersion != nil {
+		currents[pgp.KeyScopeInternalPQ] = *resp.CurrentPqVersion
 	}
-	seen := map[int]bool{}
+	for scope, v := range currents {
+		if v < 1 {
+			return nil, fmt.Errorf("key list: invalid %s current version %d", scope, v)
+		}
+	}
+	seen := map[scopedVersion]bool{}
 	seenFp := map[string]bool{}
-	current := 0
+	current := map[string]int{}
 	keys := make([]AccountKey, 0, len(resp.Keys))
 	for _, k := range resp.Keys {
 		fp := k.KeyFingerprint
+		scope := k.Scope
+		if scope == "" {
+			scope = pgp.KeyScopeExternal
+		}
+		top, known := currents[scope]
+		id := scopedVersion{scope, k.KeyVersion}
 		switch {
-		case k.KeyVersion < 1 || k.KeyVersion > resp.CurrentVersion:
-			return nil, fmt.Errorf("key list: invalid key version %d", k.KeyVersion)
-		case seen[k.KeyVersion]:
-			return nil, fmt.Errorf("key list: key version %d is listed twice", k.KeyVersion)
+		case !known:
+			return nil, fmt.Errorf("key list: unexpected key scope %q", k.Scope)
+		case k.KeyVersion < 1 || k.KeyVersion > top:
+			return nil, fmt.Errorf("key list: invalid %s key version %d", scope, k.KeyVersion)
+		case seen[id]:
+			return nil, fmt.Errorf("key list: %s key version %d is listed twice", scope, k.KeyVersion)
 		case !fingerprintPattern.MatchString(fp):
-			return nil, fmt.Errorf("key list: key version %d has an invalid fingerprint", k.KeyVersion)
+			return nil, fmt.Errorf("key list: %s key version %d has an invalid fingerprint", scope, k.KeyVersion)
 		case seenFp[fp]:
 			return nil, fmt.Errorf("key list: fingerprint %s is listed twice", fp)
-		case k.IsCurrent != (k.KeyVersion == resp.CurrentVersion):
-			return nil, fmt.Errorf("key list: key version %d disagrees with current version %d", k.KeyVersion, resp.CurrentVersion)
+		case k.IsCurrent != (k.KeyVersion == top):
+			return nil, fmt.Errorf("key list: %s key version %d disagrees with current version %d", scope, k.KeyVersion, top)
 		}
-		seen[k.KeyVersion] = true
+		seen[id] = true
 		seenFp[fp] = true
 		if k.IsCurrent {
-			current++
+			current[scope]++
 		}
 		keys = append(keys, AccountKey{
+			Scope:               scope,
 			Version:             k.KeyVersion,
 			Fingerprint:         fp,
 			Algorithm:           k.KeyAlgorithm,
@@ -124,12 +166,14 @@ func checkKeyList(resp api.AccountKeysResponse) ([]AccountKey, error) {
 			EncryptedPrivateKey: k.EncryptedPrivateKey,
 		})
 	}
-	if current != 1 {
-		return nil, fmt.Errorf("key list: current version %d is missing", resp.CurrentVersion)
-	}
-	for v := 1; v <= resp.CurrentVersion; v++ {
-		if !seen[v] {
-			return nil, fmt.Errorf("key list: key version %d is missing", v)
+	for scope, top := range currents {
+		if current[scope] != 1 {
+			return nil, fmt.Errorf("key list: %s current version %d is missing", scope, top)
+		}
+		for v := 1; v <= top; v++ {
+			if !seen[scopedVersion{scope, v}] {
+				return nil, fmt.Errorf("key list: %s key version %d is missing", scope, v)
+			}
 		}
 	}
 	return keys, nil
@@ -171,6 +215,7 @@ func (e *Exporter) explainDecrypt(fingerprint []byte, err error) error {
 }
 
 type keyManifestEntry struct {
+	Scope       string     `json:"scope"`
 	Version     int        `json:"version"`
 	Fingerprint string     `json:"fingerprint"`
 	Algorithm   string     `json:"algorithm,omitempty"`
@@ -183,19 +228,29 @@ type keyManifestEntry struct {
 }
 
 type keyManifest struct {
-	CurrentVersion int                `json:"currentVersion"`
-	Keys           []keyManifestEntry `json:"keys"`
+	CurrentVersion   int                `json:"currentVersion"`
+	CurrentPqVersion int                `json:"currentPqVersion,omitempty"`
+	Keys             []keyManifestEntry `json:"keys"`
 }
 
 func (e *Exporter) keyManifest() keyManifest {
 	m := keyManifest{Keys: []keyManifestEntry{}}
 	keys := append([]AccountKey(nil), e.Keys...)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].Version > keys[j].Version })
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].Scope != keys[j].Scope {
+			return keys[i].Scope < keys[j].Scope
+		}
+		return keys[i].Version > keys[j].Version
+	})
 	for _, k := range keys {
-		if k.Current {
+		switch {
+		case k.Current && k.Scope == pgp.KeyScopeInternalPQ:
+			m.CurrentPqVersion = k.Version
+		case k.Current:
 			m.CurrentVersion = k.Version
 		}
 		entry := keyManifestEntry{
+			Scope:       k.Scope,
 			Version:     k.Version,
 			Fingerprint: k.Fingerprint,
 			Algorithm:   k.Algorithm,
@@ -227,7 +282,7 @@ func (e *Exporter) writeKeyMaterial() error {
 		if err := os.WriteFile(filepath.Join(e.OutDir, filepath.FromSlash(k.file())), []byte(k.EncryptedPrivateKey), 0o600); err != nil {
 			return err
 		}
-		if k.Current {
+		if k.Current && k.Scope == pgp.KeyScopeExternal {
 			if err := os.WriteFile(filepath.Join(e.OutDir, "private-key-encrypted.asc"), []byte(k.EncryptedPrivateKey), 0o600); err != nil {
 				return err
 			}
@@ -254,10 +309,15 @@ const keysChanged = "your keys changed during the export, run the same command a
 
 func (e *Exporter) keySet() string {
 	keys := append([]AccountKey(nil), e.Keys...)
-	sort.Slice(keys, func(i, j int) bool { return keys[i].Version < keys[j].Version })
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].Scope != keys[j].Scope {
+			return keys[i].Scope < keys[j].Scope
+		}
+		return keys[i].Version < keys[j].Version
+	})
 	h := sha256.New()
 	for _, k := range keys {
-		fmt.Fprintf(h, "%d:%s\n", k.Version, k.Fingerprint)
+		fmt.Fprintf(h, "%s:%d:%s\n", k.Scope, k.Version, k.Fingerprint)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -274,12 +334,12 @@ func (e *Exporter) recheckKeys(ctx context.Context) string {
 	if len(fresh) != len(e.Keys) {
 		return keysChanged
 	}
-	exported := map[int]string{}
+	exported := map[scopedVersion]string{}
 	for _, k := range e.Keys {
-		exported[k.Version] = k.Fingerprint
+		exported[k.id()] = k.Fingerprint
 	}
 	for _, k := range fresh {
-		if fp, ok := exported[k.Version]; !ok || fp != k.Fingerprint {
+		if fp, ok := exported[k.id()]; !ok || fp != k.Fingerprint {
 			return keysChanged
 		}
 	}
