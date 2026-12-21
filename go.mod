@@ -1,12 +1,12 @@
 module github.com/thelemail/export-tool
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/google/uuid v1.6.0
-	github.com/thelemail/trust v0.18.0
-	golang.org/x/term v0.47.0
+	github.com/thelemail/trust v0.27.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -26,6 +26,6 @@ require (
 	github.com/gtank/ristretto255 v0.2.0 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/thelemail/go-crypto v0.3.0 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
