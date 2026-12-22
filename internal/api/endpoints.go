@@ -71,6 +71,7 @@ type LoginSessionGrant struct {
 	CSRFToken           string              `json:"csrfToken"`
 	AccountID           string              `json:"accountId"`
 	AccessToken         string              `json:"accessToken"`
+	TokenType           string              `json:"tokenType,omitempty"`
 	ExpiresInSeconds    int                 `json:"expiresInSeconds"`
 	WrappedMasterKey    []byte              `json:"wrappedMasterKey"`
 	MasterKeyID         []byte              `json:"masterKeyId"`

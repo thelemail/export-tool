@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +34,11 @@ type Client struct {
 	expires    time.Time
 	csrf       string
 	token      string
+	scheme     string
 	accountID  string
+	key        *ecdsa.PrivateKey
+	nonces     map[string]string
+	skew       time.Duration
 
 	MaxAttempts int
 	Backoff     time.Duration
@@ -60,6 +65,7 @@ func (c *Client) SetSession(token, accountID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.token = token
+	c.scheme = schemeBearer
 	c.accountID = accountID
 }
 

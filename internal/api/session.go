@@ -29,6 +29,7 @@ func (c *Client) Adopt(g LoginSessionGrant) {
 
 func (c *Client) setGrant(g LoginSessionGrant) {
 	c.token, c.accountID, c.csrf = g.AccessToken, g.AccountID, g.CSRFToken
+	c.scheme = tokenScheme(g.TokenType)
 	c.ended = false
 	c.expires = time.Time{}
 	if g.ExpiresInSeconds > 0 {
@@ -86,17 +87,47 @@ func replayBody(req *http.Request) (io.ReadCloser, bool) {
 }
 
 func (c *Client) send(req *http.Request, body io.ReadCloser) (*http.Response, error) {
+	resp, err := c.sendOnce(req, body)
+	if err != nil || !nonceRequired(resp) {
+		return resp, err
+	}
+	retry, replayable := replayBody(req)
+	if !replayable {
+		return resp, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	return c.sendOnce(req, retry)
+}
+
+func (c *Client) sendOnce(req *http.Request, body io.ReadCloser) (*http.Response, error) {
 	out := req.Clone(req.Context())
 	out.Body = body
 	c.mu.Lock()
-	c.setHeaders(out)
+	err := c.setHeaders(out)
 	c.mu.Unlock()
-	return c.http.Do(out)
+	if err != nil {
+		if body != nil {
+			_ = body.Close()
+		}
+		return nil, err
+	}
+	resp, err := c.http.Do(out)
+	if err != nil {
+		return nil, err
+	}
+	c.observe(out.URL, resp)
+	return resp, nil
 }
 
-func (c *Client) setHeaders(req *http.Request) {
+func (c *Client) setHeaders(req *http.Request) error {
+	proof, err := c.proof(req)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("DPoP", proof)
 	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+		req.Header.Set("Authorization", c.scheme+" "+c.token)
 		req.Header.Set("X-Account-Id", c.accountID)
 	}
 	if c.webOrigin != "" {
@@ -108,6 +139,7 @@ func (c *Client) setHeaders(req *http.Request) {
 	if c.clientType != "" {
 		req.Header.Set("X-Client", c.clientType)
 	}
+	return nil
 }
 
 func (c *Client) renew(ctx context.Context, stale string) error {
@@ -146,10 +178,9 @@ func (c *Client) refresh(ctx context.Context) error {
 		return err
 	}
 	c.mu.Lock()
-	c.setHeaders(req)
 	account := c.accountID
 	c.mu.Unlock()
-	resp, err := c.http.Do(req)
+	resp, err := c.send(req, nil)
 	if err != nil {
 		return sendError(err)
 	}
@@ -186,17 +217,26 @@ func (c *Client) end() {
 
 func (c *Client) Close() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if req, err := c.request(ctx, http.MethodPost, "/v1/auth/logout", nil); err == nil {
-			c.setHeaders(req)
-			if resp, err := c.http.Do(req); err == nil {
-				_ = resp.Body.Close()
-			}
-		}
+	token := c.token
+	c.mu.Unlock()
+	if token != "" {
+		c.logout()
 	}
+	c.mu.Lock()
 	c.setGrant(LoginSessionGrant{})
+	c.key = nil
+	c.mu.Unlock()
 	c.http.CloseIdleConnections()
+}
+
+func (c *Client) logout() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := c.request(ctx, http.MethodPost, "/v1/auth/logout", nil)
+	if err != nil {
+		return
+	}
+	if resp, err := c.send(req, nil); err == nil {
+		_ = resp.Body.Close()
+	}
 }
