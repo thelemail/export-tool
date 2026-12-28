@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/thelemail/export-tool/internal/cryptopolicy"
 	"github.com/thelemail/export-tool/transfer"
 )
 
@@ -27,6 +28,7 @@ func main() {
 	webOrigin := flag.String("origin", "https://app.thelemail.com", "Origin header for cookie-authenticated routes")
 	email := flag.String("email", "", "Your Thelemail address")
 	out := flag.String("out", "thelemail-export", "Output directory")
+	trustNewRoot := flag.Bool("trust-new-root", false, "Accept the new security root of this version")
 	version := flag.Bool("version", false, "Print the version and the commit it was built from")
 	flag.Parse()
 
@@ -48,6 +50,9 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	if err := cryptopolicy.Check(ctx, *apiBase, *trustNewRoot); err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
+	}
 	if err := run(ctx, *apiBase, *webOrigin, *email, password, *out); err != nil {
 		if !errors.Is(err, transfer.ErrIncomplete) {
 			fmt.Fprintln(os.Stderr, "error:", err)

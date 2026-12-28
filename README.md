@@ -68,6 +68,7 @@ export-tool --email you@thelemail.com --out ./my-export
 | `--out` | Output directory. Default `thelemail-export` |
 | `--api` | API base URL. Default `https://api.thelemail.com` |
 | `--origin` | Origin header for cookie-authenticated routes. Default `https://app.thelemail.com` |
+| `--trust-new-root` | Accept the new security root of this version. Use it once, only after updating from an official source |
 | `--version` | Print the version and the commit it was built from |
 
 You are prompted for your password and, if two-factor is enabled, for an authenticator or backup code. Re-run the same command with the same `--out` to resume an interrupted export.
