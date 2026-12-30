@@ -24,6 +24,10 @@ var (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == openKitCommand {
+		os.Exit(openKit(os.Args[2:]))
+	}
+
 	apiBase := flag.String("api", "https://api.thelemail.com", "Thelemail API base URL")
 	webOrigin := flag.String("origin", "https://app.thelemail.com", "Origin header for cookie-authenticated routes")
 	email := flag.String("email", "", "Your Thelemail address")

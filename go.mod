@@ -5,7 +5,8 @@ go 1.27.5
 require (
 	github.com/altcha-org/altcha-lib-go/v2 v2.4.1
 	github.com/google/uuid v1.6.0
-	github.com/thelemail/trust v0.32.0
+	github.com/thelemail/go-crypto v0.3.0
+	github.com/thelemail/trust v0.34.0
 	golang.org/x/term v0.49.0
 )
 
@@ -32,7 +33,6 @@ require (
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect
 	github.com/sigstore/protobuf-specs v0.5.2 // indirect
 	github.com/sigstore/sigstore v1.11.3 // indirect
-	github.com/thelemail/go-crypto v0.3.0 // indirect
 	github.com/theupdateframework/go-tuf/v2 v2.6.0 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	golang.org/x/crypto v0.61.0 // indirect

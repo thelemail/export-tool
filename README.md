@@ -73,6 +73,34 @@ export-tool --email you@thelemail.com --out ./my-export
 
 You are prompted for your password and, if two-factor is enabled, for an authenticator or backup code. Re-run the same command with the same `--out` to resume an interrupted export.
 
+## Opening an offline kit
+
+An offline kit is the encrypted key file you saved from your security settings, together with its 24 words. The tool opens it without contacting any server:
+
+```bash
+export-tool open-kit --file thelemail-offline-kit.json --out ./my-keys --decrypt ./encrypted-mail
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--file` | The saved kit file |
+| `--out` | Output directory, new or empty. Default `thelemail-kit` |
+| `--decrypt` | Optional. An encrypted file, or a directory of them, to decrypt with the kit's keys |
+
+It asks for the 24 words and for a new passphrase of at least 12 characters, then writes:
+
+| File | Contents |
+| --- | --- |
+| `private-keys/<purpose>-<version>-<fingerprint>.asc` | Each private key in the kit, locked with the passphrase you chose |
+| `decrypted/` | The decrypted files, in the same folders as the originals |
+| `kit-report.json` | When the kit was made, which keys it holds, and what was decrypted, skipped or failed |
+
+A kit holds keys, not mail. Keys created after the kit was made are not in it, so newer mail needs a newer file. If any file cannot be decrypted, it is listed under `failed` and the tool exits non-zero.
+
+The keys are OpenPGP version 6 (RFC 9580). Programs that support it, such as Sequoia, can use them. GnuPG cannot.
+
+Anyone with both the words and the file has your keys. Keep them in different places.
+
 ## How sign-in works
 
 Authentication is OPAQUE, an augmented PAKE: the password never leaves the machine, and the server never holds anything that a password can be tested against offline. The exchange runs against `/v1/auth/login/init` and `/v1/auth/login/complete` using the OPAQUE client in [`github.com/thelemail/trust`](https://github.com/thelemail/trust), the same code the mobile app runs, built on [`github.com/bytemare/opaque`](https://github.com/bytemare/opaque) at the version the server runs.

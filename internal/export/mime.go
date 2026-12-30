@@ -140,7 +140,11 @@ func extractPgpArmor(raw string) string {
 	return ""
 }
 
-func unwrapPgpMime(v *Vault, mimeStr string) string {
+type externalDecrypter interface {
+	DecryptExternal(data []byte) ([]byte, error)
+}
+
+func unwrapPgpMime(v externalDecrypter, mimeStr string) string {
 	for depth := 0; depth < 3; depth++ {
 		if !isPgpEncryptedMime(mimeStr) {
 			return mimeStr
